@@ -95,6 +95,15 @@
 
     startLive();
 
+    /* الغرفة اتمسحت وهو فاتحها (زائر) */
+    S.on(function (what) {
+      if (what !== 'gone' || !S.online) return;
+      if (Net && Net.rt) Net.rt.close();
+      S.online = false;
+      S.missing = true;
+      UI.missingRoom();
+    });
+
     /* إعادة حساب وحدة القياس عند تغيير حجم الشاشة */
     var t = null;
     window.addEventListener('resize', function () {

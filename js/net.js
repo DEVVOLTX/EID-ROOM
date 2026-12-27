@@ -301,6 +301,41 @@
       });
     },
 
+    /* ---------- حذف الغرفة / الهوية ---------- */
+    deleteRoom: function (code, hash, passHash) {
+      return rpc('eid_delete_room', { p_code: code, p_hash: hash, p_pass_hash: passHash });
+    },
+
+    setDeletePass: function (code, hash, passHash) {
+      return rpc('eid_set_delete_pass', { p_code: code, p_hash: hash, p_pass_hash: passHash });
+    },
+
+    newPass: function () {
+      var d = '';
+      for (var i = 0; i < 6; i++) d += Math.floor(Math.random() * 10);
+      return d;
+    },
+
+    passHash: function (pass) {
+      return hashKey('eidpass:' + String(pass || '').replace(/\s+/g, ''));
+    },
+
+    claimRoom: function (code, hash, recoveryHash) {
+      return rpc('eid_claim_room', { p_code: code, p_hash: hash, p_rec_hash: recoveryHash });
+    },
+
+    recoverOwner: function (recoveryHash, newHash) {
+      return rpc('eid_recover_owner', { p_rec_hash: recoveryHash, p_new_hash: newHash });
+    },
+
+    codeOk: function (code) {
+      var c = String(code || '').trim().toLowerCase();
+      if (c.length < 3 || c.length > 24) return false;
+      if (!/^[a-z0-9_-]+$/.test(c)) return false;
+      if (['admin', 'api', 'support', 'help', 'www', 'app', 'eid', 'test', 'null', 'undefined', 'root', 'login'].indexOf(c) > -1) return false;
+      return true;
+    },
+
     /* ---------- حائط التهنئة ---------- */
     postWall: function (code, name, msg) {
       return rpc('eid_post_wall', {

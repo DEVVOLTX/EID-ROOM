@@ -166,6 +166,12 @@
       $('statGifts').textContent = presents.length;
       $('statUnopened').textContent = presents.filter(function (g) { return !g.opened; }).length;
       $('presentsCount').textContent = presents.length;
+      var rl = $('roomsLink');
+      if (rl) {
+        var mine = S.myRooms();
+        rl.hidden = mine.length < 1;
+        rl.textContent = 'غرفي (' + mine.length + ')';
+      }
       var wc = $('wallCount');
       if (wc) wc.textContent = S.online ? S.wall.length : 0;
       var chip = $('roomCodeChip');
@@ -251,6 +257,7 @@
       $('musicBtn').addEventListener('click', UI.openMusic);
       $('wallBtn').addEventListener('click', UI.openWall);
       $('recoverLink').addEventListener('click', UI.openRecover);
+      $('roomsLink').addEventListener('click', UI.openRooms);
       $('charBtn').addEventListener('click', UI.openChar);
       $('newRoomBtn').addEventListener('click', UI.newOwnRoom);
       $('zoomIn').addEventListener('click', function () { Room.setZoom(Room.zoom + 0.2); });
@@ -339,21 +346,33 @@
 
       if (!Net || !Net.has) { await UI.shareLocal(box); return; }
 
-      var r = await S.createOnline();
-      if (r.ok) {
+      /* الكود بيتكتب قبل الرفع — ينفع كود من اختياره زي AMR */
+      box.innerHTML =
+        '<h3>ارفع الغرفة على السيرفر</h3>' +
+        '<p class="muted">اختار كود لغرفتك — ده اللي بيتحط في اللينك وينفع تكتبه لأصحابك.</p>' +
+        '<label class="field"><span>كود الغرفة</span><input id="newCode" dir="ltr" maxlength="24" value="' + esc(Net.newCode()) + '"></label>' +
+        '<p class="muted small">حروف إنجليزي وأرقام و - _ · من 3 لـ 24 · الكود القصير سهل التخمين (اللي يخمّنه يشوف الغرفة، مش الهدايا).</p>' +
+        '<div class="row"><button class="btn btn-gold" id="mkRoom">ارفع الغرفة</button>' +
+        '<button class="btn btn-ghost" data-close>إلغاء</button></div>';
+
+      box.querySelector('#mkRoom').addEventListener('click', async function () {
+        var btn = box.querySelector('#mkRoom');
+        var want = box.querySelector('#newCode').value.trim().toUpperCase();
+        if (!Net.codeOk(want)) { UI.toast('الكود لازم 3-24 حرف إنجليزي/رقم/-/_ وبعيد عن الكلمات المحجوزة'); return; }
+        btn.disabled = true;
+        btn.textContent = 'بيرفع…';
+        var r = await S.createOnline(want);
+        if (!r.ok) {
+          btn.disabled = false;
+          btn.textContent = 'ارفع الغرفة';
+          UI.toast(r.error === 'taken' ? 'الكود ده محجوز — جرّب غيره' : shareErr(r.error));
+          return;
+        }
         UI.shareResult(box, r.code);
         if (window.EidStartLive) window.EidStartLive();
-        UI.toast('الغرفة بقت على السيرفر ✓');
         UI.refreshChrome();
-        return;
-      }
-      box.innerHTML =
-        '<h3>مش قادر أرفع الغرفة</h3>' +
-        '<p class="muted">' + esc(shareErr(r.error)) + '</p>' +
-        '<p class="muted small">ينفع تشارك اللينك الطويل دلوقتي — بيفتح من غير سيرفر، بس الزيارات والهدايا هتكون على جهازك.</p>' +
-        '<div class="row"><button class="btn btn-gold" id="localShare">شارك اللينك الطويل</button>' +
-        '<button class="btn btn-ghost" data-close>إلغاء</button></div>';
-      box.querySelector('#localShare').addEventListener('click', function () { UI.shareLocal(box); });
+        UI.toast('الغرفة بقت على السيرفر ✓');
+      });
     },
 
     shareResult: async function (box, code) {
@@ -365,15 +384,36 @@
         '<button class="btn btn-soft tiny" id="copyCode">انسخ الكود</button></div>' +
         '<div class="link-row"><input id="shareInput" readonly value="' + esc(url) + '"><button class="btn btn-gold" id="copyShare">انسخ</button></div>' +
         '<p class="muted small">أي تعديل في التزيين بيتحفظ على السيرفر، واللي فاتح الغرفة بيشوفه.</p>' +
+        '<div class="rec-box" id="passBox"><span class="rec-label">كلمة سر الحذف</span><span class="muted small">بنجهّز…</span></div>' +
+        '<p class="muted small">كلمة سر الحذف مطلوبة لو حبيت تمسح الغرفة. متشاركهاش مع حد — دي ليك انت بس.</p>' +
         (S.rec
-          ? '<div class="rec-box"><span class="rec-label">كود استرجاع الغرفة</span>' +
+          ? '<div class="rec-box" id="recBox"><span class="rec-label">كود استرجاع الغرفة</span>' +
             '<code class="rec-code">' + esc(S.rec) + '</code>' +
             '<button class="btn btn-soft tiny" id="copyRec">انسخ</button></div>' +
             '<p class="muted small">احفظه في مكان آمن. لو مسحت بيانات المتصفح أو غيّرت الموبايل، الكود ده بيرجّعلك غرفتك وهداياك.</p>'
-          : '<div class="rec-box"><span class="rec-label">كود استرجاع الغرفة</span>' +
+          : '<div class="rec-box" id="recBox"><span class="rec-label">كود استرجاع الغرفة</span>' +
             '<button class="btn btn-soft tiny" id="makeRec">اعمل كود استرجاع</button></div>' +
             '<p class="muted small">من غيره، لو ضاع المتصفح تضيع الغرفة.</p>') +
-        '<div class="row"><button class="btn btn-ghost" data-close>تمام</button></div>';
+        '<div class="row"><button class="btn btn-ghost danger" id="delRoom">حذف الغرفة</button>' +
+        '<button class="btn btn-ghost" data-close>تمام</button></div>';
+      box.querySelector('#delRoom').addEventListener('click', function () { UI.confirmDelete(code); });
+
+      if (S.isOwner) {
+        S.ensureDeletePass().then(function (pass) {
+          var pb = box.querySelector('#passBox');
+          if (!pb) return;
+          if (!pass) {
+            pb.innerHTML = '<span class="rec-label">كلمة سر الحذف</span><span class="muted small">مش متاحة — استرجع الغرفة بكود الاسترجاع الأول</span>';
+            return;
+          }
+          pb.innerHTML = '<span class="rec-label">كلمة سر الحذف</span>' +
+            '<code class="rec-code">' + esc(pass) + '</code>' +
+            '<button class="btn btn-soft tiny" id="copyPass">انسخ</button>';
+          pb.querySelector('#copyPass').addEventListener('click', function () {
+            copyText(pass).then(function (ok) { UI.toast(ok ? 'كلمة السر اتنسخت ✓' : 'كلمة السر: ' + pass); });
+          });
+        });
+      }
       var input = box.querySelector('#shareInput');
       box.querySelector('#copyShare').addEventListener('click', function () {
         input.select();
@@ -410,7 +450,9 @@
         '<div class="link-row"><input id="shareInput" readonly value="' + esc(url) + '">' +
         '<button class="btn btn-gold" id="copyShare">انسخ</button></div>' +
         '<p class="muted small">طول اللينك ' + url.length + ' حرف.</p>' +
-        '<div class="row"><button class="btn btn-ghost" data-close>تمام</button></div>';
+        '<div class="row"><button class="btn btn-ghost danger" id="delRoom">حذف الغرفة</button>' +
+        '<button class="btn btn-ghost" data-close>تمام</button></div>';
+      box.querySelector('#delRoom').addEventListener('click', function () { UI.confirmDelete(code); });
       var input = box.querySelector('#shareInput');
       box.querySelector('#copyShare').addEventListener('click', function () {
         input.select();
@@ -694,7 +736,7 @@
       var box = UI.openModal(
         '<h3>استرجاع غرفة</h3>' +
         '<p class="muted">لو مسحت بيانات المتصفح أو غيّرت موبايلك، اكتب كود الغرفة وكود الاسترجاع وهترجع غرفتك وهداياك زي ما هي.</p>' +
-        '<label class="field"><span>كود الغرفة</span><input id="recRoom" maxlength="12" dir="ltr" placeholder="ABC123" value="' + esc(S.code || '') + '"></label>' +
+        '<label class="field"><span>كود الغرفة (لو الكود مش بيسترجع كل غرفك)</span><input id="recRoom" maxlength="24" dir="ltr" placeholder="AMR" value="' + esc(S.code || '') + '"></label>' +
         '<label class="field"><span>كود الاسترجاع</span><input id="recCode" maxlength="24" dir="ltr" placeholder="EID-XXXX-XXXX-XXXX-XXXX"></label>' +
         '<div class="row"><button class="btn btn-gold" id="recGo">استرجع</button>' +
         '<button class="btn btn-ghost" data-close>إلغاء</button></div>');
@@ -702,7 +744,7 @@
         var btn = box.querySelector('#recGo');
         var c = box.querySelector('#recRoom').value.trim();
         var r = box.querySelector('#recCode').value.trim();
-        if (!c || !r) { UI.toast('اكتب كود الغرفة وكود الاسترجاع'); return; }
+        if (!r) { UI.toast('اكتب كود الاسترجاع'); return; }
         btn.disabled = true;
         btn.textContent = 'بيدوّر…';
         var res = await S.recover(c, r);
@@ -720,6 +762,61 @@
         try { history.replaceState(null, '', location.pathname + location.search + '#c=' + res.code); } catch (e) {}
         if (window.EidStartLive) window.EidStartLive();
         UI.toast('رجعت غرفتك ✓ — هداياك كلها هنا');
+      });
+    },
+
+    /* ---------- حذف الغرفة ---------- */
+    confirmDelete: function (code) {
+      var box = UI.openModal(
+        '<h3>حذف الغرفة</h3>' +
+        '<p class="muted">هتمسح غرفة <b>' + esc(code) + '</b> وكل هداياها وتهنئاتها وزوارها. اللي معاه اللينك مش هيلاقيها، ومفيش رجوع.</p>' +
+        '<p class="muted small">غرفك التانية مش هتتأثر.</p>' +
+        '<label class="field"><span>كلمة سر الحذف</span>' +
+        '<input id="delPass" dir="ltr" maxlength="12" inputmode="numeric" autocomplete="off" placeholder="123456"></label>' +
+        '<p class="muted small">لو نسيتها، هتلاقيها في شاشة «مشاركة اللينك».</p>' +
+        '<div class="row"><button class="btn btn-gold danger" id="delYes">امسحها نهائي</button>' +
+        '<button class="btn btn-ghost" data-close>إلغاء</button></div>');
+      box.querySelector('#delYes').addEventListener('click', async function () {
+        var b = box.querySelector('#delYes');
+        var pass = box.querySelector('#delPass').value.trim();
+        if (!pass) { UI.toast('اكتب كلمة سر الحذف'); return; }
+        b.disabled = true;
+        b.textContent = 'بيمسح…';
+        var r = await S.deleteRoom(pass);
+        if (!r.ok) {
+          b.disabled = false;
+          b.textContent = 'امسحها نهائي';
+          UI.toast(r.error === 'wrong_pass' ? 'كلمة السر غلط' : 'مش قادر أمسحها دلوقتي — جرّب تاني');
+          return;
+        }
+        UI.closeModal();
+        UI.ownerMode();
+        Room.render(S.data);
+        UI.buildPills();
+        UI.refreshChrome();
+        try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+        UI.toast('الغرفة اتمسحت — اتعملتلك غرفة جديدة فاضية');
+      });
+    },
+
+    /* ---------- غرفي ---------- */
+    openRooms: function () {
+      var list = S.myRooms();
+      var items = list.length ? '<ul class="wall">' + list.map(function (r) {
+        return '<li><div class="w-main"><b>' + esc(r.code) + '</b>' +
+          '<span class="w-meta">' + esc(r.title || 'غرفة العيد') + '</span></div>' +
+          '<button class="btn btn-soft tiny" data-open-room="' + esc(r.code) + '">افتح</button></li>';
+      }).join('') + '</ul>' : '<p class="empty">لسه مفيش غرف على السيرفر.</p>';
+      var box = UI.openModal(
+        '<h3>غرفي (' + list.length + ')</h3>' +
+        '<p class="muted">كل غرفة ليها لينك وكود لوحدها. كود الاسترجاع واحد لكل غرفك.</p>' +
+        items +
+        '<div class="row"><button class="btn btn-ghost" data-close>تمام</button></div>');
+      box.querySelectorAll('[data-open-room]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          UI.closeModal();
+          location.hash = 'c=' + b.dataset.openRoom;
+        });
       });
     },
 
@@ -752,7 +849,7 @@
     missingRoom: function () {
       var box = UI.openModal(
         '<h3>الغرفة مش موجودة</h3>' +
-        '<p class="muted">الكود اللي في اللينك مش لغرفة موجودة على السيرفر. يا إما اللينك قديم أو ناقص، يا إما جداول Supabase لسه مش متعملة (ملف <b>supabase-eid-room.sql</b>).</p>' +
+        '<p class="muted">الكود اللي في اللينك مش لغرفة موجودة على السيرفر — يا إما صاحبها مسحها، يا إما اللينك قديم أو ناقص.</p>' +
         '<div class="row"><button class="btn btn-gold" id="mkOwn">اعمل غرفتك</button>' +
         '<button class="btn btn-ghost" data-close>تمام</button></div>');
       box.querySelector('#mkOwn').addEventListener('click', function () { UI.newOwnRoom(); });

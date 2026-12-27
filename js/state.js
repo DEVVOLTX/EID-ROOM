@@ -12,6 +12,8 @@
   var KEYS = {
     mine: 'eidroom.mine',
     owner: 'eidroom.owner',
+    identity: 'eidroom.identity',
+    rooms: 'eidroom.rooms',
     room: function (oid) { return 'eidroom.room.' + oid; },
     presents: function (oid) { return 'eidroom.presents.' + oid; },
     visits: function (oid) { return 'eidroom.visits.' + oid; }
@@ -162,6 +164,38 @@
     ownerRecord: function () { return lsJson(KEYS.owner, null); },
     setOwnerRecord: function (rec) { lsSet(KEYS.owner, JSON.stringify(rec)); },
 
+    /* هوية واحدة (كود استرجاع واحد + مفتاح واحد) لكل غرف صاحبها */
+    identity: function () { return lsJson(KEYS.identity, null); },
+    setIdentity: function (rec) { lsSet(KEYS.identity, JSON.stringify(rec)); },
+
+    myRooms: function () { return lsJson(KEYS.rooms, []); },
+    rememberRoom: function (code, title, pass, key, hash) {
+      var list = S.myRooms();
+      var prev = list.filter(function (r) { return r.code === code; })[0] || {};
+      list = list.filter(function (r) { return r.code !== code; });
+      list.unshift({
+        code: code,
+        title: title || prev.title || 'غرفة العيد',
+        pass: pass || prev.pass || null,
+        key: key || prev.key || null,
+        hash: hash || prev.hash || null,
+        t: Date.now()
+      });
+      lsSet(KEYS.rooms, JSON.stringify(list.slice(0, 30)));
+    },
+
+    roomRecord: function (code) {
+      return S.myRooms().filter(function (x) { return x.code === code; })[0] || null;
+    },
+
+    roomPass: function (code) {
+      var r = S.myRooms().filter(function (x) { return x.code === code; })[0];
+      return r ? r.pass : null;
+    },
+    forgetRoom: function (code) {
+      lsSet(KEYS.rooms, JSON.stringify(S.myRooms().filter(function (r) { return r.code !== code; })));
+    },
+
     /* --- التحميل الأول --- */
     init: async function () {
       var hash = location.hash.replace(/^#/, '');
@@ -195,11 +229,13 @@
           S.code = code;
           S.data = res.room.state;
           S.giftsOpen = res.room.giftsOpen;
-          S.isOwner = !!(owner && owner.code === code);
+          var owned = S.roomRecord(code);
+          S.isOwner = !!(owned || (owner && owner.code === code));
           if (S.isOwner) {
-            S.key = owner.key;
-            S.hash = owner.hash;
-            S.rec = owner.rec || null;
+            S.key = (owned && owned.key) ? owned.key : owner.key;
+            S.hash = (owned && owned.hash) ? owned.hash : owner.hash;
+            S.rec = (owner && owner.rec) || (S.identity() && S.identity().rec) || null;
+            S.rememberRoom(code, S.data.title || 'غرفة العيد', (owned && owned.pass) || null, S.key, S.hash);
             /* لو النسخة المحلية أحدث من السيرفر، ارفعها */
             var local = lsJson(KEYS.room(S.data.oid), null);
             if (local && (local.t || 0) > res.room.updatedMs) {
@@ -346,13 +382,19 @@
     },
 
     /* --- إنشاء الغرفة على السيرفر --- */
-    createOnline: async function () {
+    createOnline: async function (wanted) {
       if (!Net || !Net.has) return { ok: false, error: 'offline' };
-      var i;
+      if (wanted && !Net.codeOk(wanted)) return { ok: false, error: 'bad_code' };
+
+      var ident = S.identity();
+      var rec = (ident && ident.rec) ? ident.rec : Net.newRecovery();
+      var recHash = Net.recoveryHash(rec);
+      var key = (ident && ident.key) ? ident.key : Net.newKey();
+      var h = Net.hashKey(key);
+      var i, code;
+
       for (i = 0; i < 4; i++) {
-        var code = Net.newCode();
-        var key = Net.newKey();
-        var h = Net.hashKey(key);
+        code = wanted ? String(wanted).trim().toUpperCase() : Net.newCode();
         var r = await Net.create(code, h, S.data);
         if (r.ok && r.data === true) {
           S.online = true;
@@ -360,25 +402,61 @@
           S.code = code;
           S.key = key;
           S.hash = h;
-          var rec = Net.newRecovery();
-          var recHash = Net.recoveryHash(rec);
-          var recOk = await Net.setRecovery(code, h, recHash);
-          S.rec = recOk.ok ? rec : null;
-          S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid, rec: S.rec });
+          S.rec = rec;
+          S.setIdentity({ rec: rec, key: key, hash: h });
+          S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid, rec: rec });
+          await Net.claimRoom(code, h, recHash);
+          var pass = Net.newPass();
+          await Net.setDeletePass(code, h, Net.passHash(pass));
+          S.rememberRoom(code, S.data.title || 'غرفة العيد', pass, h, h);
           lsSet(KEYS.mine, S.data.oid);
           lsSet(KEYS.room(S.data.oid), JSON.stringify(S.data));
-          return { ok: true, code: code, rec: S.rec };
+          return { ok: true, code: code, rec: rec };
         }
-        if (r.ok && r.data === false) continue; /* الكود محجوز، جرّب غيره */
+        if (r.ok && r.data === false) {
+          if (wanted) return { ok: false, error: 'taken' };   /* الكود اللي اختاره محجوز */
+          continue;                                            /* كود عشوائي اتكرر، جرّب غيره */
+        }
         return { ok: false, error: r.error };
       }
       return { ok: false, error: 'collision' };
+    },
+
+    /* ---------- حذف الغرفة (اللي فاتحة بس) ---------- */
+    deleteRoom: async function (pass) {
+      if (!S.online || !S.code || !S.hash) return { ok: false, error: 'offline' };
+      var code = S.code;
+      if (!pass) return { ok: false, error: 'pass_required' };
+      var r = await Net.deleteRoom(code, S.hash, Net.passHash(pass));
+      if (!r.ok) return { ok: false, error: r.error || 'error' };
+      if (r.data !== true) return { ok: false, error: 'wrong_pass' };
+
+      if (Net.rt) Net.rt.close();
+      S.forgetRoom(code);
+      var ident = S.identity();
+      if (ident) S.setIdentity(ident);
+      var owner = S.ownerRecord();
+      if (owner && owner.code === code) { try { localStorage.removeItem(KEYS.owner); } catch (e) {} }
+
+      S.online = false;
+      S.missing = false;
+      S.code = null; S.key = null; S.hash = null;
+      S.serverGifts = [];
+      S.wall = [];
+      S.stats = { visits: 0, gifts: 0, unopened: 0 };
+      S.data = blankRoom();
+      S.isOwner = true;
+      lsSet(KEYS.mine, S.data.oid);
+      S.save();
+      S.emit('deleted', code);
+      return { ok: true, code: code };
     },
 
     /* --- إعادة تحميل الغرفة من السيرفر (زائر) --- */
     reloadRoom: async function () {
       if (!S.online || !S.code) return false;
       var r = await Net.fetchRoom(S.code);
+      if (r.ok && !r.room) { S.emit('gone', S.code); return false; }
       if (!r.ok || !r.room) return false;
       if ((r.room.updatedMs || 0) <= (S.data.t || 0) && S.isOwner) return false;
       S.data = r.room.state;
@@ -512,6 +590,19 @@
       };
     },
 
+    /* كلمة سر الحذف: بتتعمل مرة وتظهر لصاحب الغرفة في شاشة المشاركة */
+    ensureDeletePass: async function () {
+      if (!S.online || !S.isOwner || !S.code || !S.hash) return null;
+      var have = S.roomPass(S.code);
+      if (have) return have;
+      var pass = Net.newPass();
+      var r = await Net.setDeletePass(S.code, S.hash, Net.passHash(pass));
+      if (!r.ok || r.data !== true) return null;
+      S.rememberRoom(S.code, S.data.title || 'غرفة العيد', pass, S.key, S.hash);
+      S.emit('pass', pass);
+      return pass;
+    },
+
     /* --- كود الاسترجاع --- */
     makeRecovery: async function () {
       if (!S.online || !S.code || !S.hash) return { ok: false, error: 'offline' };
@@ -529,12 +620,22 @@
     recover: async function (roomCode, recCode) {
       if (!Net || !Net.has) return { ok: false, error: 'offline' };
       var code = String(roomCode || '').toUpperCase().trim();
-      if (!code) return { ok: false, error: 'bad_code' };
       var recHash = Net.recoveryHash(recCode);
       var key = Net.newKey();
       var h = Net.hashKey(key);
-      var r = await Net.recoverRoom(code, recHash, h);
-      if (!r.ok || r.data !== true) return { ok: false, error: r.error || 'wrong_recovery' };
+
+      /* الأول: الهوية كلها (كود واحد لكل الغرف) */
+      var all = await Net.recoverOwner(recHash, h);
+      if (all.ok && all.data && Array.isArray(all.data.rooms) && all.data.rooms.length) {
+        S.setIdentity({ rec: String(recCode || '').toUpperCase().trim(), key: key, hash: h });
+        all.data.rooms.forEach(function (c) { S.rememberRoom(c, ''); });
+        code = String(all.data.rooms[0]).toUpperCase();
+      } else {
+        if (!code) return { ok: false, error: 'bad_code' };
+        var one = await Net.recoverRoom(code, recHash, h);
+        if (!one.ok || one.data !== true) return { ok: false, error: one.error || 'wrong_recovery' };
+        S.setIdentity({ rec: String(recCode || '').toUpperCase().trim(), key: key, hash: h });
+      }
 
       var room = await Net.fetchRoom(code);
       if (!room.ok || !room.room) return { ok: false, error: 'noroom' };
@@ -549,10 +650,11 @@
       S.giftsOpen = room.room.giftsOpen;
       S.isOwner = true;
       S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid, rec: S.rec });
+      S.rememberRoom(code, S.data.title || 'غرفة العيد', S.roomPass(code), h, h);
       lsSet(KEYS.mine, S.data.oid);
       lsSet(KEYS.room(S.data.oid), JSON.stringify(S.data));
       S.emit('room', room.room);
-      return { ok: true, code: code };
+      return { ok: true, code: code, rooms: S.myRooms().map(function (r) { return r.code; }) };
     },
 
     /* --- حائط التهنئة --- */
