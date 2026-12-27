@@ -152,6 +152,8 @@
     giftsOpen: true,
     stats: { visits: 0, gifts: 0, unopened: 0 },
     serverGifts: [],
+    wall: [],
+    rec: null,            /* كود الاسترجاع (نص صريح، على الجهاز بس) */
     pushTimer: null,
 
     on: function (fn) { S.listeners.push(fn); },
@@ -197,6 +199,7 @@
           if (S.isOwner) {
             S.key = owner.key;
             S.hash = owner.hash;
+            S.rec = owner.rec || null;
             /* لو النسخة المحلية أحدث من السيرفر، ارفعها */
             var local = lsJson(KEYS.room(S.data.oid), null);
             if (local && (local.t || 0) > res.room.updatedMs) {
@@ -246,6 +249,7 @@
             S.code = owner.code;
             S.key = owner.key;
             S.hash = owner.hash;
+            S.rec = owner.rec || null;
             S.data = r3.room.state;
             S.giftsOpen = r3.room.giftsOpen;
             S.isOwner = true;
@@ -356,10 +360,14 @@
           S.code = code;
           S.key = key;
           S.hash = h;
-          S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid });
+          var rec = Net.newRecovery();
+          var recHash = Net.recoveryHash(rec);
+          var recOk = await Net.setRecovery(code, h, recHash);
+          S.rec = recOk.ok ? rec : null;
+          S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid, rec: S.rec });
           lsSet(KEYS.mine, S.data.oid);
           lsSet(KEYS.room(S.data.oid), JSON.stringify(S.data));
-          return { ok: true, code: code };
+          return { ok: true, code: code, rec: S.rec };
         }
         if (r.ok && r.data === false) continue; /* الكود محجوز، جرّب غيره */
         return { ok: false, error: r.error };
@@ -502,6 +510,82 @@
         s: s % 60,
         ms: ms
       };
+    },
+
+    /* --- كود الاسترجاع --- */
+    makeRecovery: async function () {
+      if (!S.online || !S.code || !S.hash) return { ok: false, error: 'offline' };
+      var rec = Net.newRecovery();
+      var r = await Net.setRecovery(S.code, S.hash, Net.recoveryHash(rec));
+      if (!r.ok || r.data !== true) return { ok: false, error: r.error || 'error' };
+      S.rec = rec;
+      var owner = S.ownerRecord() || {};
+      owner.code = S.code; owner.key = S.key; owner.hash = S.hash; owner.oid = S.data.oid; owner.rec = rec;
+      S.setOwnerRecord(owner);
+      return { ok: true, rec: rec };
+    },
+
+    /* استرجاع غرفة على جهاز جديد: مفتاح جديد يحل محل القديم بعد التحقق من كود الاسترجاع */
+    recover: async function (roomCode, recCode) {
+      if (!Net || !Net.has) return { ok: false, error: 'offline' };
+      var code = String(roomCode || '').toUpperCase().trim();
+      if (!code) return { ok: false, error: 'bad_code' };
+      var recHash = Net.recoveryHash(recCode);
+      var key = Net.newKey();
+      var h = Net.hashKey(key);
+      var r = await Net.recoverRoom(code, recHash, h);
+      if (!r.ok || r.data !== true) return { ok: false, error: r.error || 'wrong_recovery' };
+
+      var room = await Net.fetchRoom(code);
+      if (!room.ok || !room.room) return { ok: false, error: 'noroom' };
+
+      S.online = true;
+      S.code = code;
+      S.key = key;
+      S.hash = h;
+      S.rec = String(recCode || '').toUpperCase().trim();
+      S.data = room.room.state;
+      S.data.t = room.room.updatedMs || Date.now();
+      S.giftsOpen = room.room.giftsOpen;
+      S.isOwner = true;
+      S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid, rec: S.rec });
+      lsSet(KEYS.mine, S.data.oid);
+      lsSet(KEYS.room(S.data.oid), JSON.stringify(S.data));
+      S.emit('room', room.room);
+      return { ok: true, code: code };
+    },
+
+    /* --- حائط التهنئة --- */
+    loadWall: async function () {
+      if (!S.online) return { ok: false, error: 'offline', list: [] };
+      var r = await Net.readWall(S.code);
+      if (r.ok && Array.isArray(r.data)) {
+        S.wall = r.data.map(function (w) {
+          return { id: w.id, n: w.name, m: w.msg, t: w.t ? new Date(w.t).getTime() : Date.now() };
+        });
+        return { ok: true, list: S.wall };
+      }
+      return { ok: false, error: r.error, list: S.wall };
+    },
+
+    postWall: async function (name, msg) {
+      if (!S.online) return { ok: false, error: 'offline' };
+      var r = await Net.postWall(S.code, name, msg);
+      if (!r.ok) return { ok: false, error: r.error };
+      if (Net.rt) Net.rt.send('wall', { t: Date.now() });
+      await S.loadWall();
+      return { ok: true };
+    },
+
+    deleteWall: async function (id) {
+      if (!S.online || !S.isOwner) return false;
+      var r = await Net.deleteWall(S.code, S.hash, id);
+      if (r.ok) {
+        S.wall = S.wall.filter(function (w) { return String(w.id) !== String(id); });
+        S.emit('wall');
+        return true;
+      }
+      return false;
     },
 
     /* --- الموسيقى --- */

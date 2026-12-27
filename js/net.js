@@ -82,6 +82,7 @@
     if (/room_full/.test(m)) return 'full';
     if (/no_room/.test(m)) return 'noroom';
     if (/forbidden/.test(m)) return 'forbidden';
+    if (/wrong_recovery/.test(m)) return 'wrong';
     if (/name_required/.test(m)) return 'name';
     if (/msg_required/.test(m)) return 'msg';
     if (/too_long/.test(m)) return 'long';
@@ -274,6 +275,93 @@
 
     deleteGift: function (code, hash, id) {
       return rpc('eid_delete_gift', { p_code: code, p_hash: hash, p_id: Number(id) });
+    },
+
+    /* ---------- كود استرجاع الغرفة ---------- */
+    newRecovery: function () {
+      var raw = rand(16, '23456789ABCDEFGHJKMNPQRSTUVWXYZ');
+      return 'EID-' + raw.slice(0, 4) + '-' + raw.slice(4, 8) + '-' + raw.slice(8, 12) + '-' + raw.slice(12, 16);
+    },
+
+    normalizeRecovery: function (code) {
+      return String(code || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+    },
+
+    recoveryHash: function (code) {
+      return hashKey('eidrec:' + Net.normalizeRecovery(code));
+    },
+
+    setRecovery: function (roomCode, hash, recoveryHash) {
+      return rpc('eid_set_recovery', { p_code: roomCode, p_hash: hash, p_recovery_hash: recoveryHash || null });
+    },
+
+    recoverRoom: function (roomCode, recoveryHash, newHash) {
+      return rpc('eid_recover_room', {
+        p_code: roomCode, p_recovery_hash: recoveryHash, p_new_hash: newHash
+      });
+    },
+
+    /* ---------- حائط التهنئة ---------- */
+    postWall: function (code, name, msg) {
+      return rpc('eid_post_wall', {
+        p_code: code,
+        p_name: String(name || '').slice(0, 40),
+        p_msg: String(msg || '').slice(0, 160),
+        p_visitor: Net.visitorId()
+      });
+    },
+
+    readWall: function (code) {
+      return rpc('eid_read_wall', { p_code: code });
+    },
+
+    deleteWall: function (code, hash, id) {
+      return rpc('eid_delete_wall', { p_code: code, p_hash: hash, p_id: Number(id) });
+    },
+
+    /* ---------- موسيقى الغرفة على Storage ---------- */
+    musicPath: function (code) { return String(code).toUpperCase() + '/music'; },
+
+    musicURL: function (code) {
+      return BASE + '/storage/v1/object/public/eid-music/' + Net.musicPath(code) + '?v=' + Date.now();
+    },
+
+    uploadMusic: function (code, file) {
+      if (!HAS) return Promise.resolve({ ok: false, error: 'offline' });
+      var type = file.type || 'audio/mpeg';
+      var ctrl = null, timer = null;
+      try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
+      var init = {
+        method: 'POST',
+        headers: {
+          apikey: CFG.key,
+          Authorization: 'Bearer ' + CFG.key,
+          'Content-Type': type,
+          'x-upsert': 'true',
+          'cache-control': 'max-age=3600'
+        },
+        body: file,
+        cache: 'no-store'
+      };
+      if (ctrl) { init.signal = ctrl.signal; timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 60000); }
+      return fetch(BASE + '/storage/v1/object/eid-music/' + Net.musicPath(code), init)
+        .then(function (r) {
+          if (timer) clearTimeout(timer);
+          return r.text().then(function (txt) {
+            if (r.ok) return { ok: true, url: Net.musicURL(code) };
+            var m = '';
+            try { m = (JSON.parse(txt) || {}).message || ''; } catch (e) { m = txt; }
+            if (r.status === 404 || /bucket/i.test(m)) return { ok: false, error: 'nobucket' };
+            if (r.status === 413) return { ok: false, error: 'toobig' };
+            if (r.status === 415) return { ok: false, error: 'badtype' };
+            if (r.status === 401 || r.status === 403) return { ok: false, error: 'denied' };
+            return { ok: false, error: 'error', status: r.status, detail: String(m).slice(0, 120) };
+          });
+        })
+        .catch(function (e) {
+          if (timer) clearTimeout(timer);
+          return { ok: false, error: (e && e.name === 'AbortError') ? 'timeout' : 'offline' };
+        });
     },
 
     /* ping سريع لمعرفة إذا كان فيه نت ولا لأ */

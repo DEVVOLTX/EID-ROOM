@@ -44,9 +44,14 @@
           UI.toast('صاحب الغرفة زيّنها دلوقتي');
         });
       },
+      onWall: function () {
+        UI.refreshWall();
+        S.loadWall().then(function () { UI.refreshChrome(); });
+      },
       onStatus: function (st) { UI.liveStatus(st); }
     });
 
+    S.loadWall().then(function () { UI.refreshChrome(); });
     if (S.isOwner) {
       S.refreshStats().then(function () { UI.refreshChrome(); });
       S.loadGifts().then(function (list) { remember(list); UI.refreshChrome(); });

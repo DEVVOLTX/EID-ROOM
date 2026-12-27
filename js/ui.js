@@ -12,6 +12,7 @@
   var Net = global.EidNet;
   var $ = function (id) { return document.getElementById(id); };
   var itemSeq = 1;
+  var MUSIC_MAX = 3 * 1024 * 1024;   /* 3 ميجا — مناسب للفري تير */
 
 
   var ICON = {
@@ -165,6 +166,8 @@
       $('statGifts').textContent = presents.length;
       $('statUnopened').textContent = presents.filter(function (g) { return !g.opened; }).length;
       $('presentsCount').textContent = presents.length;
+      var wc = $('wallCount');
+      if (wc) wc.textContent = S.online ? S.wall.length : 0;
       var chip = $('roomCodeChip');
       if (chip) {
         chip.hidden = !(S.online && S.isOwner);
@@ -215,6 +218,7 @@
       $('modal').hidden = true;
       document.body.classList.remove('modal-open');
       $('modalBox').innerHTML = '';
+      UI.wallOpen = false;
     },
 
     toast: function (msg) {
@@ -245,12 +249,17 @@
       $('sendGiftBtn').addEventListener('click', UI.openGiftForm);
       $('presentsBtn').addEventListener('click', UI.openPresents);
       $('musicBtn').addEventListener('click', UI.openMusic);
+      $('wallBtn').addEventListener('click', UI.openWall);
+      $('recoverLink').addEventListener('click', UI.openRecover);
       $('charBtn').addEventListener('click', UI.openChar);
       $('newRoomBtn').addEventListener('click', UI.newOwnRoom);
       $('zoomIn').addEventListener('click', function () { Room.setZoom(Room.zoom + 0.2); });
       $('zoomOut').addEventListener('click', function () { Room.setZoom(Room.zoom - 0.2); });
       $('musicChip').addEventListener('click', UI.toggleMusic);
-      $('modal').addEventListener('click', function (e) { if (e.target === $('modal')) UI.closeModal(); });
+      /* إغلاق المودال بالتفويض: أي مودال بيتعاد رسمه بيفضل زرار «تمام» شغال */
+      $('modal').addEventListener('click', function (e) {
+        if (e.target.closest('[data-close]') || e.target === $('modal')) UI.closeModal();
+      });
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape') UI.closeModal(); });
 
       /* شريط الاختيار */
@@ -356,6 +365,14 @@
         '<button class="btn btn-soft tiny" id="copyCode">انسخ الكود</button></div>' +
         '<div class="link-row"><input id="shareInput" readonly value="' + esc(url) + '"><button class="btn btn-gold" id="copyShare">انسخ</button></div>' +
         '<p class="muted small">أي تعديل في التزيين بيتحفظ على السيرفر، واللي فاتح الغرفة بيشوفه.</p>' +
+        (S.rec
+          ? '<div class="rec-box"><span class="rec-label">كود استرجاع الغرفة</span>' +
+            '<code class="rec-code">' + esc(S.rec) + '</code>' +
+            '<button class="btn btn-soft tiny" id="copyRec">انسخ</button></div>' +
+            '<p class="muted small">احفظه في مكان آمن. لو مسحت بيانات المتصفح أو غيّرت الموبايل، الكود ده بيرجّعلك غرفتك وهداياك.</p>'
+          : '<div class="rec-box"><span class="rec-label">كود استرجاع الغرفة</span>' +
+            '<button class="btn btn-soft tiny" id="makeRec">اعمل كود استرجاع</button></div>' +
+            '<p class="muted small">من غيره، لو ضاع المتصفح تضيع الغرفة.</p>') +
         '<div class="row"><button class="btn btn-ghost" data-close>تمام</button></div>';
       var input = box.querySelector('#shareInput');
       box.querySelector('#copyShare').addEventListener('click', function () {
@@ -364,6 +381,24 @@
       });
       box.querySelector('#copyCode').addEventListener('click', function () {
         copyText(code).then(function (ok) { UI.toast(ok ? 'الكود اتنسخ ✓' : 'الكود: ' + code); });
+      });
+      var copyRec = box.querySelector('#copyRec');
+      if (copyRec) copyRec.addEventListener('click', function () {
+        copyText(S.rec).then(function (ok) { UI.toast(ok ? 'كود الاسترجاع اتنسخ ✓' : 'انسخه بإيدك'); });
+      });
+      var makeRec = box.querySelector('#makeRec');
+      if (makeRec) makeRec.addEventListener('click', async function () {
+        makeRec.disabled = true;
+        makeRec.textContent = 'بيعمل…';
+        var r = await S.makeRecovery();
+        if (!r.ok) {
+          makeRec.disabled = false;
+          makeRec.textContent = 'اعمل كود استرجاع';
+          UI.toast('مش قادر أعمل الكود دلوقتي — جرّب تاني');
+          return;
+        }
+        UI.shareResult(box, code);
+        UI.toast('كود الاسترجاع جاهز — احفظه ✓');
       });
     },
 
@@ -580,6 +615,114 @@
       } catch (e) { /* الصوت مش أساسي */ }
     },
 
+    /* ---------- حائط التهنئة ---------- */
+    wallOpen: false,
+
+    openWall: async function () {
+      var box = UI.openModal('<h3>حائط التهنئة</h3><p class="muted">بنجيب التهنئات…</p>');
+      if (!S.online) {
+        box.innerHTML = '<h3>حائط التهنئة</h3>' +
+          '<p class="muted">الحائط بيشتغل لما الغرفة تكون على السيرفر. جرّب تاني بعد ما تشارك الغرفة.</p>' +
+          '<div class="row"><button class="btn btn-ghost" data-close>تمام</button></div>';
+        return;
+      }
+      UI.wallOpen = true;
+      await S.loadWall();
+      if (!UI.wallOpen) return;
+      UI.renderWall(box);
+    },
+
+    refreshWall: function () {
+      if (!UI.wallOpen) return;
+      S.loadWall().then(function () { if (UI.wallOpen) UI.renderWall($('modalBox')); });
+    },
+
+    renderWall: function (box) {
+      var list = S.wall || [];
+      var items = list.length ? list.map(function (w) {
+        return '<li>' +
+          '<div class="w-main"><b>' + esc(w.n) + '</b>' +
+          '<span class="w-meta">' + fmtDate(w.t) + '</span>' +
+          '<p>' + esc(w.m) + '</p></div>' +
+          (S.isOwner ? '<button class="btn btn-ghost tiny danger" data-wdel="' + w.id + '">احذف</button>' : '') +
+          '</li>';
+      }).join('') : '<p class="empty">لسه مفيش تهنئات — كن أول واحد يكتب.</p>';
+
+      box.innerHTML =
+        '<h3>حائط التهنئة (' + list.length + ')</h3>' +
+        '<p class="muted">التهنئات دي بيشوفها كل اللي فاتح الغرفة. الهدايا لسه خاصة لصاحب الغرفة لوحده.</p>' +
+        '<ul class="wall">' + items + '</ul>' +
+        '<div class="wall-form">' +
+        '<label class="field"><span>اسمك</span><input id="wName" maxlength="40" placeholder="مثلاً: سارة"></label>' +
+        '<label class="field"><span>تهنئتك</span><textarea id="wMsg" maxlength="160" rows="3" placeholder="كل سنة وانتم طيبين…"></textarea></label>' +
+        '<button class="btn btn-gold wide" id="wSend">انشر التهنئة</button>' +
+        '</div>' +
+        '<div class="row"><button class="btn btn-ghost" data-close>تمام</button></div>';
+
+      var send = box.querySelector('#wSend');
+      send.addEventListener('click', async function () {
+        var n = box.querySelector('#wName').value.trim();
+        var m = box.querySelector('#wMsg').value.trim();
+        if (!n) { UI.toast('اكتب اسمك'); return; }
+        if (!m) { UI.toast('اكتب تهنئتك'); return; }
+        send.disabled = true;
+        send.textContent = 'بينشر…';
+        var r = await S.postWall(n, m);
+        if (!r.ok) {
+          send.disabled = false;
+          send.textContent = 'انشر التهنئة';
+          UI.toast(wallErr(r.error));
+          return;
+        }
+        UI.toast('تهنئتك اتنشرت ✓');
+        UI.renderWall(box);
+      });
+
+      box.querySelectorAll('[data-wdel]').forEach(function (b) {
+        b.addEventListener('click', async function () {
+          if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'متأكد؟'; return; }
+          b.disabled = true;
+          var ok = await S.deleteWall(b.dataset.wdel);
+          UI.toast(ok ? 'التهنئة اتحذفت' : 'مش قادر أحذفها دلوقتي');
+          UI.renderWall(box);
+        });
+      });
+    },
+
+    /* ---------- استرجاع غرفة ---------- */
+    openRecover: function () {
+      var box = UI.openModal(
+        '<h3>استرجاع غرفة</h3>' +
+        '<p class="muted">لو مسحت بيانات المتصفح أو غيّرت موبايلك، اكتب كود الغرفة وكود الاسترجاع وهترجع غرفتك وهداياك زي ما هي.</p>' +
+        '<label class="field"><span>كود الغرفة</span><input id="recRoom" maxlength="12" dir="ltr" placeholder="ABC123" value="' + esc(S.code || '') + '"></label>' +
+        '<label class="field"><span>كود الاسترجاع</span><input id="recCode" maxlength="24" dir="ltr" placeholder="EID-XXXX-XXXX-XXXX-XXXX"></label>' +
+        '<div class="row"><button class="btn btn-gold" id="recGo">استرجع</button>' +
+        '<button class="btn btn-ghost" data-close>إلغاء</button></div>');
+      box.querySelector('#recGo').addEventListener('click', async function () {
+        var btn = box.querySelector('#recGo');
+        var c = box.querySelector('#recRoom').value.trim();
+        var r = box.querySelector('#recCode').value.trim();
+        if (!c || !r) { UI.toast('اكتب كود الغرفة وكود الاسترجاع'); return; }
+        btn.disabled = true;
+        btn.textContent = 'بيدوّر…';
+        var res = await S.recover(c, r);
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = 'استرجع';
+          UI.toast(recoverErr(res.error));
+          return;
+        }
+        UI.closeModal();
+        Room.render(S.data);
+        UI.buildPills();
+        UI.ownerMode();
+        UI.refreshChrome();
+        try { history.replaceState(null, '', location.pathname + location.search + '#c=' + res.code); } catch (e) {}
+        if (window.EidStartLive) window.EidStartLive();
+        UI.toast('رجعت غرفتك ✓ — هداياك كلها هنا');
+      });
+    },
+
     /* ---------- وضع الزائر / المالك ---------- */
     liveStatus: function (st) {
       var p = $('livePill');
@@ -595,6 +738,7 @@
       bar.hidden = false;
       $('guestRoomName').textContent = S.data.title || 'غرفة العيد';
       $('guestGiftBtn').onclick = UI.openGiftForm;
+      $('guestWallBtn').onclick = UI.openWall;
       $('guestOwnBtn').onclick = function () { UI.newOwnRoom(); };
       UI.refreshChrome();
     },
@@ -755,16 +899,20 @@
     updateMusicChip: function () {
       var chip = $('musicChip');
       var m = S.data.music;
-      chip.hidden = !m;
-      if (m) $('musicLabel').textContent = m.name || 'موسيقى الغرفة';
+      /* ملف محلي على جهاز صاحب الغرفة = الزائر مش هيقدر يشغّله، فمنوريلوش زرار ميت */
+      var playable = !!m && (m.kind !== 'local' || S.isOwner);
+      chip.hidden = !playable;
+      if (playable) $('musicLabel').textContent = m.name || 'موسيقى الغرفة';
     },
 
     openMusic: function () {
       var m = S.data.music;
       var box = UI.openModal(
         '<h3>موسيقى الغرفة</h3>' +
-        '<p class="muted">اختار أي ملف صوت أو فيديو من جهازك — بناخد الصوت بس. الزائر بيلاقي زرار تشغيل.</p>' +
-        '<p class="muted small">الملف بيتخزن على جهازك. لو عايز الموسيقى توصل مع لينك المشاركة، حط لينك مباشر لملف صوت.</p>' +
+        '<p class="muted">اختار ملف صوت من جهازك — بنرفعه على السيرفر، وأي حد يفتح الغرفة يسمعه.</p>' +
+        '<p class="muted small">' +
+        (S.online ? 'حد أقصى 3 ميجا للملف (mp3 / m4a / ogg / wav). أكبر من كده: حط لينك مباشر لملف صوت.' : 'مفيش سيرفر دلوقتي، فالملف هيتخزن على جهازك بس.') +
+        '</p>' +
         '<label class="file-pick"><input type="file" id="musFile" accept="audio/*,video/*"><span>اختار ملف</span></label>' +
         '<div class="url-or"><span>أو</span></div>' +
         '<label class="field"><span>لينك ملف صوت (mp3/ogg/wav)</span>' +
@@ -790,11 +938,50 @@
       });
       box.querySelector('#musSave').addEventListener('click', async function () {
         var url = box.querySelector('#musUrl').value.trim();
+        var btn = box.querySelector('#musSave');
+
         if (picked) {
+          var baseName = picked.name.replace(/\.[^.]+$/, '');
+          if (S.online && S.isOwner) {
+            if (picked.size > MUSIC_MAX) {
+              UI.toast('الملف ' + (picked.size / 1048576).toFixed(1) + ' ميجا — الحد 3 ميجا. جرّب لينك مباشر.');
+              return;
+            }
+            if (picked.type && picked.type.indexOf('audio/') !== 0) {
+              UI.toast('اختار ملف صوت (mp3 / m4a / ogg / wav)');
+              return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'بيرفع…';
+            var up = await Net.uploadMusic(S.code, picked);
+            btn.disabled = false;
+            btn.textContent = 'احفظ في الغرفة';
+            if (up.ok) {
+              S.data.music = { kind: 'url', url: up.url, name: baseName, size: picked.size, t: Date.now() };
+              UI.ensureOwnCopy();
+              S.save();
+              await S.push();
+              UI.saved();
+              UI.updateMusicChip();
+              UI.closeModal();
+              UI.toast('الموسيقى اترفعت — أي حد يفتح الغرفة هيسمعها ✓');
+              return;
+            }
+            if (up.error === 'nobucket') {
+              UI.toast('مساحة الموسيقى لسه مش متعملة — نفّذ بلوك Storage في Supabase');
+            } else if (up.error === 'toobig') {
+              UI.toast('السيرفر رفض الملف: أكبر من الحد المسموح');
+            } else if (up.error === 'badtype') {
+              UI.toast('نوع الملف مش مسموح — mp3 / m4a / ogg / wav');
+            } else {
+              UI.toast('مش قادر يرفع الملف دلوقتي — هيتخزن على جهازك بس');
+            }
+          }
+          /* احتياطي: على الجهاز (الزائر مش هيسمعه) */
           var key = S.audioKey(picked);
-          var ok = await S.putAudio(key, picked);
-          if (!ok) { UI.toast('مش قادر يخزن الملف — جرّب لينك'); return; }
-          S.data.music = { kind: 'local', key: key, name: picked.name.replace(/\.[^.]+$/, '') };
+          var okLocal = await S.putAudio(key, picked);
+          if (!okLocal) { UI.toast('مش قادر يخزن الملف — جرّب لينك'); return; }
+          S.data.music = { kind: 'local', key: key, name: baseName };
         } else if (url) {
           S.data.music = { kind: 'url', url: url, name: 'موسيقى من لينك' };
         } else { UI.toast('مفيش حاجة تتحفظ'); return; }
@@ -803,7 +990,7 @@
         UI.saved();
         UI.updateMusicChip();
         UI.closeModal();
-        UI.toast('الموسيقى اتحفظت في الغرفة ✓');
+        UI.toast(S.online && S.data.music.kind === 'url' ? 'الموسيقى اتحفظت في الغرفة ✓' : 'الموسيقى اتحفظت على جهازك — الزوار مش هيسمعوها');
       });
       var del = box.querySelector('#musDel');
       if (del) del.addEventListener('click', function () {
@@ -860,6 +1047,27 @@
       case 'name': return 'اكتب اسمك الأول';
       case 'msg': return 'اكتب رسالة صغيرة';
       default: return 'مش عارف أبعت دلوقتي — جرّب تاني';
+    }
+  }
+  function wallErr(code) {
+    switch (code) {
+      case 'rate': return 'استنى شوية — نشرت تهنئات كتير في وقت قصير';
+      case 'full': case 'wall_full': return 'الحائط مليان — صاحب الغرفة لازم يمسح تهنئات';
+      case 'name': return 'اكتب اسمك';
+      case 'msg': return 'اكتب تهنئتك';
+      case 'long': return 'الاسم أو التهنئة طويلة أوي';
+      case 'offline': case 'timeout': return 'مش قادر أوصل للسيرفر — جرّب تاني';
+      default: return 'مش عارف أنشر دلوقتي — جرّب تاني';
+    }
+  }
+  function recoverErr(code) {
+    switch (code) {
+      case 'wrong': case 'wrong_recovery': return 'كود الاسترجاع مش مظبوط';
+      case 'noroom': case 'no_room': return 'مفيش غرفة بالكود ده';
+      case 'bad_code': return 'اكتب كود الغرفة';
+      case 'offline': case 'timeout': return 'مش قادر أوصل للسيرفر — جرّب تاني';
+      case 'nofn': return 'السيرفر مش لاقي الدوال — نفّذ بلوك SQL الجديد الأول';
+      default: return 'مش قادر أسترجع دلوقتي — جرّب تاني';
     }
   }
   function shareErr(code) {
