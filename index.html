@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4e6c9">
+<title>غرفة العيد · Eid Room</title>
+<meta name="description" content="غرفة عيد مصرية تتزيّن، وهدايا متقفلة لحد أول يوم رمضان.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f4e6c9'/%3E%3Cpath d='M32 54V30' stroke='%238b5e34' stroke-width='7' stroke-linecap='round'/%3E%3Cpath d='M32 32C24 20 12 22 8 26c8 2 14 6 24 6zM32 32c8-12 20-10 24-6-8 2-14 6-24 6zM32 30c0-12 6-18 12-20-4 8-4 14-12 20zM32 30c0-12-6-18-12-20 4 8 4 14 12 20z' fill='%231f5d4c'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <header class="topbar">
+    <div class="card room-card">
+      <div class="room-card-head">
+        <h1 class="room-title" id="roomTitle">غرفة العيد</h1>
+        <span class="live-pill" id="livePill" hidden><i></i>مباشر</span>
+        <button class="code-chip" id="roomCodeChip" hidden title="انسخ لينك الغرفة"></button>
+        <button class="icon-btn" id="editTitleBtn" title="تغيير اسم الغرفة" aria-label="تغيير اسم الغرفة">✎</button>
+      </div>
+      <div class="stats">
+        <div class="stat" title="عدد مرات فتح الغرفة من الجهاز ده">
+          <b id="statVisitors">0</b><span>زيارات</span>
+        </div>
+        <div class="stat">
+          <b id="statGifts">0</b><span>هدايا</span>
+        </div>
+        <div class="stat">
+          <b id="statUnopened">0</b><span>غير مفتوحة</span>
+        </div>
+      </div>
+      <div class="countdown" id="countdown">الهدايا تفتح بعد ٠ يوم</div>
+      <div class="saved" id="savedBadge" aria-live="polite">Saved ✓</div>
+    </div>
+
+    <div class="top-actions">
+      <button class="btn btn-gold" id="shareBtn">مشاركة اللينك</button>
+      <button class="btn btn-ghost" id="lockBtn">اقفل الغرفة</button>
+    </div>
+  </header>
+
+  <div class="guest-bar" id="guestBar" hidden>
+    <div class="guest-txt">
+      <b>انت زائر في «<span id="guestRoomName">غرفة العيد</span>»</b>
+      <span>ابعت هدية لصاحبها — بتوصل على شاشته في نفس اللحظة</span>
+    </div>
+    <div class="guest-acts">
+      <button class="btn btn-gold" id="guestGiftBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="10.4" width="17.2" height="9.6" rx="1.6" class="stroke"/><path d="M3 7.4h18v3.2H3z" class="stroke"/><path d="M12 7.4v12.6" class="stroke"/><path d="M12 7.4C10 3.5 6.4 3.5 6.4 5.5c0 1.6 2.7 1.9 5.6 1.9zm0 0c2-3.9 5.6-3.9 5.6-1.9 0 1.6-2.7 1.9-5.6 1.9z" class="stroke"/></svg> ابعت هدية</button>
+      <button class="btn btn-ghost" id="guestOwnBtn">اعمل غرفتك</button>
+    </div>
+  </div>
+
+  <main class="main">
+    <section class="stage-col">
+      <div class="room-frame" id="roomFrame">
+        <div class="room" id="room" aria-label="غرفة العيد">
+          <svg class="room-shell" id="roomShell" viewBox="0 0 1000 760" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+          <div class="items" id="itemsLayer"></div>
+          <div class="overlays" id="overlayLayer"></div>
+          <div class="lock-badge" id="lockBadge" hidden>الغرفة مقفولة</div>
+          <button class="music-chip" id="musicChip" hidden aria-label="شغّل موسيقى الغرفة">
+            <span class="music-ico">♪</span><span class="music-label" id="musicLabel">موسيقى الغرفة</span>
+          </button>
+        </div>
+        <div class="zoom">
+          <button id="zoomIn" aria-label="تكبير">+</button>
+          <button id="zoomOut" aria-label="تصغير">−</button>
+        </div>
+      </div>
+
+      <div class="sel-bar" id="selBar" hidden>
+        <span class="sel-name" id="selName">عنصر</span>
+        <div class="sel-tools">
+          <button data-act="bigger" title="تكبير">＋</button>
+          <button data-act="smaller" title="تصغير">－</button>
+          <button data-act="dup" title="تكرار">⧉</button>
+          <button data-act="flip" title="قلب">⇋</button>
+          <button data-act="front" title="لقدّام">↑</button>
+          <button data-act="del" title="حذف" class="danger">✕</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="panel-head">
+        <h2 id="panelTitle">نخلة</h2>
+        <p class="hint">دوس على أي عنصر يتحط في الغرفة، واسحبه في مكانه.</p>
+      </div>
+      <div class="pills" id="pills"></div>
+
+      <div class="quick">
+        <button class="btn btn-gold wide" id="sendGiftBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="10.4" width="17.2" height="9.6" rx="1.6" class="stroke"/><path d="M3 7.4h18v3.2H3z" class="stroke"/><path d="M12 7.4v12.6" class="stroke"/><path d="M12 7.4C10 3.5 6.4 3.5 6.4 5.5c0 1.6 2.7 1.9 5.6 1.9zm0 0c2-3.9 5.6-3.9 5.6-1.9 0 1.6-2.7 1.9-5.6 1.9z" class="stroke"/></svg> إبعت هدية</button>
+        <div class="quick-row">
+          <button class="btn btn-ghost" id="presentsBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10c-2-4-8-4-8 1 0 3 4 4 8 2 4 2 8 1 8-2 0-5-6-5-8-1z"/><circle cx="12" cy="11" r="2.2" fill="#fff8e6"/><path d="M12 13v8" class="stroke"/></svg> هداياي (<span id="presentsCount">0</span>)</button>
+          <button class="btn btn-ghost" id="musicBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 18V5l9-2v13" class="stroke"/><circle cx="7.5" cy="18" r="2.6"/><circle cx="16.5" cy="16" r="2.6"/></svg> موسيقى</button>
+        </div>
+        <button class="btn btn-soft" id="charBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3.2"/><path d="M8 9h8l3 12H5z"/></svg> الشخصية واللبس</button>
+        <button class="btn btn-soft" id="newRoomBtn" hidden>🌴 اعمل غرفتك</button>
+      </div>
+    </aside>
+  </main>
+
+  <nav class="cats" id="cats" aria-label="أقسام الغرفة"></nav>
+
+  <footer class="foot">
+    Design by <a href="https://amressam.is-a.dev/" target="_blank" rel="noopener">A. Essam</a>
+  </footer>
+</div>
+
+<div class="modal-backdrop" id="modal" hidden>
+  <div class="modal" id="modalBox" role="dialog" aria-modal="true"></div>
+</div>
+
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+<script src="js/config.js"></script>
+<script src="js/net.js"></script>
+<script src="js/art.js"></script>
+<script src="js/state.js"></script>
+<script src="js/room.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
