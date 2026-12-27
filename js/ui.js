@@ -399,20 +399,27 @@
       box.querySelector('#delRoom').addEventListener('click', function () { UI.confirmDelete(code); });
 
       if (S.isOwner) {
-        S.ensureDeletePass().then(function (pass) {
+        S.ensureDeletePass().then(function (r) {
           var pb = box.querySelector('#passBox');
           if (!pb) return;
-          if (!pass) {
-            pb.innerHTML = '<span class="rec-label">كلمة سر الحذف</span><span class="muted small">مش متاحة — استرجع الغرفة بكود الاسترجاع الأول</span>';
+          if (!r || !r.ok || !r.pass) {
+            pb.innerHTML = '<span class="rec-label">كلمة سر الحذف</span><span class="muted small">' + esc(passErr(r && r.error)) + '</span>';
             return;
           }
+          var pass = r.pass;
           pb.innerHTML = '<span class="rec-label">كلمة سر الحذف</span>' +
             '<code class="rec-code">' + esc(pass) + '</code>' +
             '<button class="btn btn-soft tiny" id="copyPass">انسخ</button>';
           pb.querySelector('#copyPass').addEventListener('click', function () {
             copyText(pass).then(function (ok) { UI.toast(ok ? 'كلمة السر اتنسخت ✓' : 'كلمة السر: ' + pass); });
           });
+        }).catch(function () {
+          var pb = box.querySelector('#passBox');
+          if (pb) pb.innerHTML = '<span class="rec-label">كلمة سر الحذف</span><span class="muted small">مش قادر أجيبها دلوقتي — جرّب تاني</span>';
         });
+      } else {
+        var pb0 = box.querySelector('#passBox');
+        if (pb0) pb0.innerHTML = '<span class="rec-label">كلمة سر الحذف</span><span class="muted small">لصاحب الغرفة بس</span>';
       }
       var input = box.querySelector('#shareInput');
       box.querySelector('#copyShare').addEventListener('click', function () {
@@ -434,7 +441,7 @@
         if (!r.ok) {
           makeRec.disabled = false;
           makeRec.textContent = 'اعمل كود استرجاع';
-          UI.toast('مش قادر أعمل الكود دلوقتي — جرّب تاني');
+          UI.toast(recMakeErr(r.error));
           return;
         }
         UI.shareResult(box, code);
@@ -767,6 +774,7 @@
 
     /* ---------- حذف الغرفة ---------- */
     confirmDelete: function (code) {
+      if (!S.isOwner) { UI.toast('الغرفة دي مش غرفتك'); return; }
       var box = UI.openModal(
         '<h3>حذف الغرفة</h3>' +
         '<p class="muted">هتمسح غرفة <b>' + esc(code) + '</b> وكل هداياها وتهنئاتها وزوارها. اللي معاه اللينك مش هيلاقيها، ومفيش رجوع.</p>' +
@@ -786,7 +794,10 @@
         if (!r.ok) {
           b.disabled = false;
           b.textContent = 'امسحها نهائي';
-          UI.toast(r.error === 'wrong_pass' ? 'كلمة السر غلط' : 'مش قادر أمسحها دلوقتي — جرّب تاني');
+          UI.toast(r.error === 'wrong_pass' ? 'كلمة السر غلط'
+            : r.error === 'not_owner' ? 'الغرفة دي مش غرفتك'
+            : r.error === 'nofn' ? 'السيرفر مش لاقي دالة الحذف — نفّذ بلوك SQL الأول'
+            : 'مش قادر أمسحها دلوقتي — جرّب تاني');
           return;
         }
         UI.closeModal();
@@ -1165,6 +1176,23 @@
       case 'offline': case 'timeout': return 'مش قادر أوصل للسيرفر — جرّب تاني';
       case 'nofn': return 'السيرفر مش لاقي الدوال — نفّذ بلوك SQL الجديد الأول';
       default: return 'مش قادر أسترجع دلوقتي — جرّب تاني';
+    }
+  }
+  function passErr(code) {
+    switch (code) {
+      case 'not_owner': return 'لصاحب الغرفة بس';
+      case 'nofn': return 'محتاجة بلوك SQL بتاع كلمة السر يتنفّذ الأول';
+      case 'no_owner': return 'مش متاحة — الغرفة دي مش متأكد إنها بتاعتك على السيرفر';
+      case 'offline': case 'timeout': case 'network': return 'مش قادر أوصل للسيرفر — جرّب تاني';
+      default: return 'مش متاحة دلوقتي — جرّب تاني';
+    }
+  }
+  function recMakeErr(code) {
+    switch (code) {
+      case 'not_owner': return 'الاسترجاع لصاحب الغرفة بس';
+      case 'nofn': return 'السيرفر مش لاقي دالة كود الاسترجاع — نفّذ بلوك SQL الجديد الأول';
+      case 'offline': case 'timeout': case 'network': return 'مش قادر أوصل للسيرفر — جرّب تاني';
+      default: return 'مش قادر أعمل الكود دلوقتي — جرّب تاني';
     }
   }
   function shareErr(code) {

@@ -407,8 +407,9 @@
           S.setOwnerRecord({ code: code, key: key, hash: h, oid: S.data.oid, rec: rec });
           await Net.claimRoom(code, h, recHash);
           var pass = Net.newPass();
-          await Net.setDeletePass(code, h, Net.passHash(pass));
-          S.rememberRoom(code, S.data.title || 'غرفة العيد', pass, h, h);
+          var pr = await Net.setDeletePass(code, h, Net.passHash(pass));
+          /* لو السيرفر مااخدش الباسورد، منخزّنهوش محليًا عشان يتحاول تاني من شاشة المشاركة */
+          S.rememberRoom(code, S.data.title || 'غرفة العيد', (pr.ok && pr.data === true) ? pass : '', h, h);
           lsSet(KEYS.mine, S.data.oid);
           lsSet(KEYS.room(S.data.oid), JSON.stringify(S.data));
           return { ok: true, code: code, rec: rec };
@@ -424,6 +425,7 @@
 
     /* ---------- حذف الغرفة (اللي فاتحة بس) ---------- */
     deleteRoom: async function (pass) {
+      if (!S.isOwner) return { ok: false, error: 'not_owner' };
       if (!S.online || !S.code || !S.hash) return { ok: false, error: 'offline' };
       var code = S.code;
       if (!pass) return { ok: false, error: 'pass_required' };
@@ -592,19 +594,22 @@
 
     /* كلمة سر الحذف: بتتعمل مرة وتظهر لصاحب الغرفة في شاشة المشاركة */
     ensureDeletePass: async function () {
-      if (!S.online || !S.isOwner || !S.code || !S.hash) return null;
+      if (!S.isOwner) return { ok: false, error: 'not_owner' };
+      if (!S.online || !S.code || !S.hash) return { ok: false, error: 'offline' };
       var have = S.roomPass(S.code);
-      if (have) return have;
+      if (have) return { ok: true, pass: have };
       var pass = Net.newPass();
       var r = await Net.setDeletePass(S.code, S.hash, Net.passHash(pass));
-      if (!r.ok || r.data !== true) return null;
+      if (!r.ok) return { ok: false, error: r.error || 'error' };
+      if (r.data !== true) return { ok: false, error: 'no_owner' };
       S.rememberRoom(S.code, S.data.title || 'غرفة العيد', pass, S.key, S.hash);
       S.emit('pass', pass);
-      return pass;
+      return { ok: true, pass: pass };
     },
 
     /* --- كود الاسترجاع --- */
     makeRecovery: async function () {
+      if (!S.isOwner) return { ok: false, error: 'not_owner' };
       if (!S.online || !S.code || !S.hash) return { ok: false, error: 'offline' };
       var rec = Net.newRecovery();
       var r = await Net.setRecovery(S.code, S.hash, Net.recoveryHash(rec));
