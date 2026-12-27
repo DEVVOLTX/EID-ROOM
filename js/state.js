@@ -269,10 +269,8 @@
       /* زيارات: محلي + سيرفر */
       S.bumpVisits();
       if (S.online && !S.isOwner) {
-        Net.visit(S.code).then(function (r) {
-          if (r.ok && r.data) S.stats = { visits: r.data.visits || 0, gifts: r.data.gifts || 0, unopened: 0 };
-          S.emit('stats');
-        });
+        /* الزائر بيسجّل زيارته وخلاص — مفيش عدادات راجعة له */
+        Net.visit(S.code).then(function () { S.emit('stats'); });
       }
       if (S.online && S.isOwner) S.refreshStats();
 
@@ -432,7 +430,8 @@
       if (S.online) {
         var r = await Net.sendGift(S.code, gift);
         if (r.ok) {
-          if (Net.rt) Net.rt.send('gift', { id: r.data && r.data.id, n: gift.n });
+          /* إشارة فاضية: مفيش اسم ولا رسالة ولا حتى رقم الهدية — صاحب الغرفة هو اللي بيسحب المحتوى بمفتاحه */
+          if (Net.rt) Net.rt.send('gift', { t: Date.now() });
           return { ok: true, id: r.data && r.data.id };
         }
         return { ok: false, error: r.error };

@@ -96,7 +96,7 @@ create or replace function public.eid_visit(p_code text, p_visitor text)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
-declare c text; v int; g int;
+declare c text;
 begin
   c := upper(btrim(coalesce(p_code, '')));
   if not exists (select 1 from eid_rooms where code = c) then
@@ -107,9 +107,8 @@ begin
   values (c, left(coalesce(p_visitor, ''), 40))
   on conflict do nothing;
 
-  select count(*) into v from eid_visits where code = c;
-  select count(*) into g from eid_gifts where code = c;
-  return jsonb_build_object('visits', v, 'gifts', g);
+  -- مفيش عدادات راجعة للزائر: الأرقام دي لصاحب الغرفة بس (eid_room_stats)
+  return jsonb_build_object('ok', true);
 end $$;
 
 create or replace function public.eid_room_stats(p_code text, p_hash text)

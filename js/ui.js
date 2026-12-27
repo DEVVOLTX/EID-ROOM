@@ -866,7 +866,7 @@
     switch (code) {
       case 'offline': case 'timeout': return 'مفيش اتصال بالسيرفر دلوقتي.';
       case 'forbidden': return 'السيرفر رفض العملية — الجداول والدوال لازم تتعمل الأول من Supabase.';
-      case 'nofn': return 'دوال الغرفة لسه مش موجودة على السيرفر — نفّذ ملف SQL الأول.';
+      case 'nofn': return 'السيرفر مش لاقي دوال الغرفة — يا إما ملف SQL لسه ما اتنفّذش، يا إما المشروع اللي في js/config.js مش هو اللي نفّذت فيه الـ SQL.';
       default: return 'حصلت مشكلة وأنا برفع الغرفة.';
     }
   }
