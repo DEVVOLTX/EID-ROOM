@@ -715,8 +715,9 @@ body.guest #editTitleBtn,
 body.guest #roomCodeChip { display: none !important; }
 body.guest .main { grid-template-columns: 1fr; }
 body.guest .stats { display: none; }
-body.guest .room-card { min-width: 62%; }
-body.guest .stage-col { display: flex; flex-direction: column; justify-content: center; height: 100%; }
+body.guest .room-card { flex: 0 0 auto; max-width: none; min-width: 0; width: auto; }
+body.guest .saved { display: none; }
+body.guest .stage-col { display: block; }
 
 .code-row {
   display: flex;
